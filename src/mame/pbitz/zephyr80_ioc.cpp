@@ -3,6 +3,8 @@
 #include "emu.h"
 #include "zephyr80_ioc.h"
 
+#include <cmath>
+
 DEFINE_DEVICE_TYPE(ZEPHYR80_IOC, zephyr80_ioc_device, "zephyr80_ioc", "Zephyr-80 IO controller")
 
 namespace {
@@ -87,6 +89,12 @@ zephyr80_ioc_device::zephyr80_ioc_device(const machine_config &mconfig, const ch
 	, m_pads(*this, "pad%u", 1U)
 	, m_command_timer(nullptr)
 	, m_hid_timer(nullptr)
+	, m_rt_timer(nullptr)
+	, m_rt_pulse(nullptr)
+	, m_nmi_cb(*this)
+	, m_rt_hz(0)
+	, m_rt_gap_us(16)
+	, m_rt_guard_us(10)
 	, m_kbd_pending(false)
 	, m_pad_slot{ zephyr80_ioc_hid::GAMEPAD_NONE, zephyr80_ioc_hid::GAMEPAD_NONE }
 {
@@ -117,6 +125,12 @@ void zephyr80_ioc_device::device_start()
 	m_fast = m_speed->fast();
 	m_command_timer = timer_alloc(FUNC(zephyr80_ioc_device::command_step), this);
 	m_hid_timer = timer_alloc(FUNC(zephyr80_ioc_device::hid_tick), this);
+	m_rt_timer = timer_alloc(FUNC(zephyr80_ioc_device::rt_tick), this);
+	m_rt_pulse = timer_alloc(FUNC(zephyr80_ioc_device::rt_release), this);
+	save_item(NAME(m_rt_hz));
+	save_item(NAME(m_rt_gap_us));
+	save_item(NAME(m_rt_guard_us));
+	save_item(NAME(m_rt_epoch));
 
 	m_core.save_state([this] (auto &&... item) { save_item(std::forward<decltype(item)>(item)...); });
 	save_item(NAME(m_phase));
@@ -144,6 +158,7 @@ void zephyr80_ioc_device::device_start()
 void zephyr80_ioc_device::device_reset()
 {
 	m_command_timer->adjust(attotime::never);
+	rt_clock(0, 16, 10);
 	m_phase = IDLE;
 	m_waiting = false;
 	m_wait_lane = unsigned(COMMAND);
@@ -183,6 +198,54 @@ void zephyr80_ioc_device::resync_lanes()
 void zephyr80_ioc_device::hid_doorbell(bool asserted)
 {
 	m_lane->lane_cts(COMMAND, asserted);
+}
+
+// CMD_RT_CLOCK (firmware level 76, src/rt_clock.c): the real-time clock.  The controller pulses the
+// Z80's /NMI at a fixed rate from PWM1, and a second PWM in phase holds both
+// lanes around each pulse: no byte starts from `guard_us` before it (the
+// host's receive FIFO drains) to `gap_us` after it (the tick's handler
+// runs), so the handler can never overrun the host's three-byte receive
+// FIFO, masked or not.  Every paced byte slot asks rt_hold() first.
+void zephyr80_ioc_device::rt_clock(u16 hz, u8 gap_us, u8 guard_us)
+{
+	m_rt_hz = hz;
+	m_rt_gap_us = gap_us;
+	m_rt_guard_us = guard_us;
+	m_rt_pulse->adjust(attotime::never);
+	m_nmi_cb(CLEAR_LINE);
+	if (hz == 0)
+	{
+		m_rt_timer->adjust(attotime::never);
+		return;
+	}
+	attotime const period = attotime::from_hz(hz);
+	m_rt_epoch = machine().time();
+	m_rt_timer->adjust(period, 0, period);
+}
+
+// How long a byte that would start now must wait: zero inside the window.
+attotime zephyr80_ioc_device::rt_hold() const
+{
+	if (m_rt_hz == 0)
+		return attotime::zero;
+	double const period = 1e6 / m_rt_hz;
+	double const pos = std::fmod((machine().time() - m_rt_epoch).as_double() * 1e6, period);
+	if (pos < m_rt_gap_us)
+		return attotime::from_double((m_rt_gap_us - pos) * 1e-6);
+	if (pos >= period - m_rt_guard_us)
+		return attotime::from_double((period - pos + m_rt_gap_us) * 1e-6);
+	return attotime::zero;
+}
+
+TIMER_CALLBACK_MEMBER(zephyr80_ioc_device::rt_tick)
+{
+	m_nmi_cb(ASSERT_LINE);
+	m_rt_pulse->adjust(attotime::from_usec(1));
+}
+
+TIMER_CALLBACK_MEMBER(zephyr80_ioc_device::rt_release)
+{
+	m_nmi_cb(CLEAR_LINE);
 }
 
 // handler_reset holds the host reset pair, then the controller restarts;
@@ -497,6 +560,20 @@ void zephyr80_ioc_device::bulk_step()
 
 TIMER_CALLBACK_MEMBER(zephyr80_ioc_device::command_step)
 {
+	// The RT clock's hold: a lane byte never starts around a tick.
+	switch (m_phase)
+	{
+	case WINDOW: case GUARD: case REPLY:
+	case BULK_GUARD: case BULK_SEND: case BULK_RECEIVE:
+		if (attotime const hold = rt_hold(); hold != attotime::zero)
+		{
+			m_command_timer->adjust(hold);
+			return;
+		}
+		break;
+	default:
+		break;
+	}
 	// Fast: a slot that reaches its deadline with the other end not ready
 	// means that end has stopped; the rest of the transfer runs at the paced
 	// periods (to the Z80) or is fill (from the Z80).

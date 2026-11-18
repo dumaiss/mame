@@ -45,6 +45,7 @@ constexpr u8 CMD_FS_CLOSE = 0x25;
 constexpr u8 CMD_FS_STAT = 0x26;
 constexpr u8 CMD_FS_DELETE = 0x27;
 constexpr u8 CMD_FS_SELFTEST = 0x28;
+constexpr u8 CMD_RT_CLOCK = 0x50;
 constexpr u8 CMD_FS2_CAPS = 0x30;
 constexpr u8 CMD_FS2_GENERATION = 0x31;
 constexpr u8 CMD_FS2_RESET = 0x32;
@@ -112,6 +113,7 @@ constexpr u8 RSP_FS2_RENAME = 0xc2;
 constexpr u8 RSP_FS2_MKDIR = 0xc3;
 constexpr u8 RSP_FS2_RMDIR = 0xc4;
 constexpr u8 RSP_FS2_READ_RUN = 0xc5;
+constexpr u8 RSP_RT_CLOCK = 0xd0;
 constexpr u8 RSP_UNKNOWN_COMMAND = 0xfe;
 
 constexpr u8 IOC_STATUS_OK = 0x00;
@@ -154,7 +156,7 @@ constexpr u8 IOC_STATUS_FS2_NO_MEDIA = 0x4b;
 constexpr u8 IOC_STATUS_FS2_IO = 0x4e;
 
 // PING
-constexpr u8 IOC_FW_LEVEL = 75;
+constexpr u8 IOC_FW_LEVEL = 76;
 constexpr unsigned IOC_OFF_PING_LEVEL = 20;
 constexpr unsigned IOC_OFF_PING_POWER = 21;
 constexpr unsigned IOC_OFF_PING_CALLS_LO = 22;
@@ -308,6 +310,7 @@ bool is_command_class(u8 value)
 	case CMD_SD_READ_BLOCK: case CMD_SD_WRITE_REC: case CMD_SD_FLUSH:
 	case CMD_PROFILE: case CMD_LINK_SYNC: case CMD_HID_STATUS: case CMD_HID_INPUT:
 	case CMD_HID_MOUSE: case CMD_XFER_STATUS: case CMD_VOL_MOUNT: case CMD_VOL_INFO:
+	case CMD_RT_CLOCK:
 		return true;
 	default:
 		return (value >= CMD_FS_OPENDIR && value <= CMD_FS_SELFTEST) ||
@@ -672,6 +675,7 @@ bool zephyr80_ioc_core::dispatch(frame const &request, frame &reply)
 	case CMD_HID_MOUSE:      hid_mouse(request, reply); break;
 	case CMD_SD_FLUSH:       sd_flush(request, reply); break;
 	case CMD_XFER_STATUS:    xfer_status(request, reply); break;
+	case CMD_RT_CLOCK:       rt_clock(request, reply); break;
 
 	case CMD_LINK_SYNC:
 		// handler_link_sync: both lanes, before the reply, so the reply
@@ -1002,6 +1006,37 @@ void zephyr80_ioc_core::sd_write_rec(frame const &request, frame &reply)
 	u8 const id = next_xfer_id();
 	ready(reply, id, BULK_DIR_Z80_TO_MCU, IOC_SD_RECORD_BYTES, m_write_record);
 	arm_receive(BUF_RECORD, IOC_SD_RECORD_BYTES, id, CMD_SD_WRITE_REC, request[OFF_SEQ], COMMIT_RECORD);
+}
+
+// CMD_RT_CLOCK (rt_clock.c handler_rt_clock): DATA = rate in Hz (u16 LE; 0 stops the clock),
+// then the lanes' hold after each tick (the gap) and before it (the guard)
+// in microseconds (0 or absent selects 16 and 10).  A rate out of range or
+// a hold that leaves the lanes no room in the period is refused.  The
+// reply's DATA echoes the rate in force.
+void zephyr80_ioc_core::rt_clock(frame const &request, frame &reply)
+{
+	u16 hz = 0;
+	u8 gap = 0;
+	u8 guard = 0;
+	if (request[OFF_LEN] >= 2)
+		hz = get16(&request[OFF_PAYLOAD]);
+	if (request[OFF_LEN] >= 3)
+		gap = request[OFF_PAYLOAD + 2];
+	if (request[OFF_LEN] >= 4)
+		guard = request[OFF_PAYLOAD + 3];
+	if (!gap)
+		gap = 16;
+	if (!guard)
+		guard = 10;
+	if (hz > 0 && (hz < 1000 || hz > 32000 ||
+			(gap + guard + 4u) * u32(hz) >= 1000000u))
+	{
+		reply_init(request, reply, RSP_RT_CLOCK, IOC_STATUS_ERROR, 0);
+		return;
+	}
+	m_link.rt_clock(hz, gap, guard);
+	reply_init(request, reply, RSP_RT_CLOCK, IOC_STATUS_OK, 2);
+	put16(&reply[OFF_PAYLOAD], hz);
 }
 
 void zephyr80_ioc_core::sd_flush(frame const &request, frame &reply)

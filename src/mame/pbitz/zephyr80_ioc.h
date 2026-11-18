@@ -90,6 +90,8 @@ public:
 	void set_speed(zephyr80_ioc_speed_slot_device &speed) { m_speed = &speed; }
 	// The card socket's media (zephyr80_card_socket).
 	void set_storage(zephyr80_ioc_storage &media) { m_core.set_storage(media); }
+	// The controller's /NMI pin (RF5): the RT clock's pulses.
+	auto nmi_cb() { return m_nmi_cb.bind(); }
 
 	// zephyr80_ioc_lane_client
 	virtual void lane_rts_changed(zephyr80_ioc_lane lane, bool asserted) override;
@@ -124,6 +126,8 @@ private:
 	virtual bool command_lane_synced() const override { return m_command_synced; }
 	virtual void hid_doorbell(bool asserted) override;
 	virtual void host_reset() override;
+	virtual void rt_clock(u16 hz, u8 gap_us, u8 guard_us) override;
+	attotime rt_hold() const;
 
 	// zephyr80_usb_keyboard_device::host
 	virtual void keyboard_report(u8 const *report, unsigned length) override;
@@ -133,6 +137,8 @@ private:
 
 	TIMER_CALLBACK_MEMBER(command_step);
 	TIMER_CALLBACK_MEMBER(hid_tick);
+	TIMER_CALLBACK_MEMBER(rt_tick);
+	TIMER_CALLBACK_MEMBER(rt_release);
 	void hid_service();
 	void usb_sync(u32 now);
 	u32 hid_now_ms() const;
@@ -157,6 +163,13 @@ private:
 	required_device_array<zephyr80_usb_gamepad_device, zephyr80_ioc_hid::GAMEPADS> m_pads;
 	emu_timer *m_command_timer;
 	emu_timer *m_hid_timer;  // the repeat's due tick
+	emu_timer *m_rt_timer;   // the RT clock's period
+	emu_timer *m_rt_pulse;   // ends each /NMI pulse
+	devcb_write_line m_nmi_cb;
+	u16 m_rt_hz;             // 0: the RT clock is stopped
+	u8 m_rt_gap_us;          // no lane byte starts this long after a tick ...
+	u8 m_rt_guard_us;        // ... nor this long before one
+	attotime m_rt_epoch;     // the clock's start: ticks at whole periods after
 
 	u8 m_phase;
 	bool m_command_synced; // link_synced: /SYNCB is held low

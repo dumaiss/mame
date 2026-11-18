@@ -72,6 +72,11 @@ public:
 		virtual bool command_lane_synced() const = 0;
 		// CMD_RESET (handler_reset): reset the machine; no reply follows.
 		virtual void host_reset() = 0;
+		// CMD_RT_CLOCK: pulse the Z80's /NMI at `hz` (0 stops it), and
+		// start no lane byte from `guard_us` before a pulse to `gap_us`
+		// after it, so the tick's handler cannot overrun the host's
+		// receive FIFO.
+		virtual void rt_clock(u16 hz, u8 gap_us, u8 guard_us) = 0;
 
 	protected:
 		~link() = default;
@@ -159,6 +164,7 @@ private:
 	void sd_read_block(frame const &request, frame &reply);
 	void sd_write_rec(frame const &request, frame &reply);
 	void sd_flush(frame const &request, frame &reply);
+	void rt_clock(frame const &request, frame &reply);
 	void vol_mount_cmd(frame const &request, frame &reply);
 	void vol_info(frame const &request, frame &reply);
 	void vol_init();

@@ -136,6 +136,7 @@ private:
 	IRQ_CALLBACK_MEMBER(unclaimed_ack);
 
 	u8 m_vdp_int = 0;    // V9958 /INT level
+	u8 m_ioc_nmi = 0;    // the IOC's RT clock pulse on /NMI
 	u8 m_vdp_config = 0; // LunchCrema 74HC273: bit 0 route, bit 1 ~WS_EN
 };
 
@@ -144,6 +145,7 @@ void zephyr80_state::machine_start()
 	// The share is allocated zeroed and saved by the memory system.
 	save_item(NAME(m_latch));
 	save_item(NAME(m_vdp_int));
+	save_item(NAME(m_ioc_nmi));
 	save_item(NAME(m_vdp_config));
 	m_card.save_state([this] (auto &&... item) { save_item(std::forward<decltype(item)>(item)...); });
 
@@ -387,7 +389,8 @@ void zephyr80_state::psg_ready_w(int)
 void zephyr80_state::update_irq()
 {
 	bool const nmi = m_vdp_config & zephyr80_map::io::VDP_CONFIG_NMI;
-	m_maincpu->set_input_line(INPUT_LINE_NMI, m_vdp_int && nmi ? ASSERT_LINE : CLEAR_LINE);
+	// The IOC's RT clock drives the same open-collector /NMI net.
+	m_maincpu->set_input_line(INPUT_LINE_NMI, (m_vdp_int && nmi) || m_ioc_nmi ? ASSERT_LINE : CLEAR_LINE);
 	m_maincpu->set_input_line(INPUT_LINE_IRQ0, m_vdp_int && !nmi ? ASSERT_LINE : CLEAR_LINE);
 }
 
@@ -469,6 +472,7 @@ void zephyr80_state::zephyr80(machine_config &config)
 	m_ioc->set_lane(*m_sio1);
 	m_ioc->set_speed(ZEPHYR80_IOC_SPEED(config, "ioc_speed", pbitz_ioc_speed_devices, "paced"));
 	m_ioc->set_storage(m_card);
+	m_ioc->nmi_cb().set([this] (int state) { m_ioc_nmi = state != CLEAR_LINE; update_irq(); });
 	ZEPHYR80_CARD_IMAGE(config, "card").set_socket(m_card);
 	ZEPHYR80_CARD_FOLDER(config, "carddir").set_socket(m_card);
 
