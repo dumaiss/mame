@@ -1,6 +1,6 @@
 -- license:BSD-3-Clause
 -- copyright-holders:Kitamura
--- KonaOS developer tooling for the zephyr80 machine.
+-- KonaOS developer tooling for the zephyr80 machines.
 --
 --   konaos.load_os(map)             the nucleus symbols (konaos.map)
 --   konaos.load_program(map)        a program: its map, placement.json, EXE
@@ -11,7 +11,12 @@
 --   konaos.bp(spec[, action])       a breakpoint that stops only in the
 --                                   symbol's own physical bank (-debug)
 --   konaos.here()                   the symbol at the stopped PC
+--   konaos.translate([expr])        where a logical address goes under the
+--                                   machine's mapping: device, physical
+--                                   address (-debug; also on zephyr80mk2,
+--                                   where the bank functions are refused)
 --   konaos.sram(phys[, n])          SRAM bytes by physical address, any bank
+--                                   (Mk2: 80000h and up)
 --   konaos.vram(addr[, n])          VRAM bytes (the V9958's 128 KiB)
 --   konaos.console                  the GRAPHIC6 console: read, find, capture
 --   konaos.keys                     typing on the USB keyboard

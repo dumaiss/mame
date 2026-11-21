@@ -29,6 +29,14 @@
 -- Until its image is found a breakpoint is pending; it is set at the
 -- launch that loads it.
 --
+-- Boards.  The images, banks and breakpoints above are the Mk1 board's
+-- (latch-selected 64 KiB banks).  On zephyr80mk2 (the LS612 page mapper) the
+-- plugin offers the machine's translation only: `konaos.translate`,
+-- `konaos.phys`, `konaos.here` and `konaos.sram` take the machine's physical
+-- address (ROM 00000h-7FFFFh, SRAM 80000h-FFFFFh), and the bank-based
+-- functions raise an error.  Neither board's mapping is computed here:
+-- every address comes from the machine's phys() debugger function.
+--
 -- Names.  `image:name` searches that image only; a bare name searches every
 -- image.  An exact name is preferred; without one anywhere in the scope,
 -- `_name` (the C symbol) is tried.  More than one match (two images, or two
@@ -82,6 +90,16 @@ local function share()
 	local s = manager.machine.memory.shares[":sram"]
 	if not s then fail("this machine has no :sram share (not zephyr80?)") end
 	return s
+end
+
+local MK2_SRAM_BASE = 0x80000  -- physical address of the Mk2 SRAM (page 40h)
+
+local function is_mk2()
+	return manager.machine.system.name == "zephyr80mk2"
+end
+
+local function need_mk1(what)
+	if is_mk2() then fail("%s finds Mk1 banks; zephyr80mk2 has translate, phys, here and sram", what) end
 end
 
 -- Link maps -------------------------------------------------------------------
@@ -229,10 +247,17 @@ end
 
 -- Physical memory ----------------------------------------------------------------
 
--- SRAM bytes at physical address `phys` (bank << 16 | address), any bank,
--- whatever the latch maps; one byte as a number, or `n` as a string.
+-- SRAM bytes at physical address `phys`, whatever the mapping shows; one
+-- byte as a number, or `n` as a string.  Mk1: bank << 16 | address.  Mk2: the
+-- physical address, 80000h and up.
 function M.sram(phys, n)
 	local s = share()
+	if is_mk2() then
+		if phys < MK2_SRAM_BASE or (n and phys + n > MK2_SRAM_BASE + s.size) then
+			fail("%05X is not in the SRAM (80000h-FFFFFh)", phys)
+		end
+		phys = phys - MK2_SRAM_BASE
+	end
 	if not n then return s:read_u8(phys) end
 	local out = {}
 	for i = 0, n - 1 do out[i + 1] = string.char(s:read_u8(phys + i)) end
@@ -265,6 +290,7 @@ local function code_range(image)
 end
 
 function M.locate(image, only)
+	need_mk1("locate")
 	if type(image) == "string" then image = M.images[image] end
 	if not image or image.kind ~= "program" or not image.exe or not image.areas["_CODE"] then return false end
 	local s = share()
@@ -339,6 +365,7 @@ end
 -- Where a symbol is: logical address, zone and the physical addresses its
 -- image occupies now (empty while it is not loaded), or why it has none.
 function M.where(spec)
+	need_mk1("where")
 	local s = type(spec) == "table" and spec or M.resolve(spec)
 	local info = { symbol = s, logical = s.value, zone = s.zone, phys = {} }
 	if s.abs then
@@ -402,6 +429,7 @@ end
 -- is a debugger command run at the stop.  Returns the record: index,
 -- condition, phys (the physical addresses), text, or pending (why not yet).
 function M.bp(spec, action)
+	need_mk1("bp")
 	local s = M.resolve(spec)
 	if s.abs then fail("%s is an absolute value, not an address", describe(s)) end
 	if s.image == "konaos" and s.zone == "caller" then fail("%s: %s", describe(s), M.where(s).why) end
@@ -467,8 +495,24 @@ function M.phys(expression)
 	return value
 end
 
+-- Where a logical address goes under the machine's current mapping: the
+-- device ("rom" or "sram") and its physical address.  `expression` is any
+-- debugger expression (default pc).  Nothing is accessed.  Mk1: SRAM is
+-- bank << 16 | address, and the flash is 80000h + its address in mode 00;
+-- Mk2: the physical address, ROM 00000h-7FFFFh and SRAM 80000h-FFFFFh.
+function M.translate(expression)
+	local address = M.phys(expression)
+	local high = address >= MK2_SRAM_BASE
+	if is_mk2() then return high and "sram" or "rom", address end
+	return high and "rom" or "sram", address
+end
+
 function M.here()
 	local phys = M.phys("pc")
+	if is_mk2() then
+		local device, address = M.translate("pc")
+		return string.format("%05X: %s", address, device)
+	end
 	local bank, address = phys >> 16, phys & 0xffff
 	local best
 	for _, n in ipairs(M.order) do
