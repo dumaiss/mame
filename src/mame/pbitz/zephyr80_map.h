@@ -98,56 +98,11 @@ constexpr bool vdp_config_select(u8 offset)
 }
 } // namespace io
 
-// MEM_DECODER.pld Rev 13: Q=D2:D0, mode=D4:D3, P=D7:D5.
+// Physical memory capacities; translation is defined by zephyr80_dat.h.
 namespace mem {
-static constexpr u32 RAM_BANK_SIZE = 0x10000;
-static constexpr u32 RAM_BANKS = 8;
-static constexpr u32 RAM_SIZE = RAM_BANK_SIZE * RAM_BANKS;
+static constexpr u32 RAM_SIZE = 0x80000;
 static constexpr u32 ROM_SIZE = 0x80000;
-static constexpr u16 COMMON_START = 0xe000;
-static constexpr u16 WINDOW_START = 0x6000;
-static constexpr u16 APERTURE_START = 0x8000;
-static constexpr u16 APERTURE_END = 0xc000;
 } // namespace mem
-
-namespace latch {
-static constexpr u8 BANK_MASK = 0x07;
-static constexpr u8 MODE_MASK = 0x18;
-static constexpr u8 MODE_ROM = 0x00;         // binary mode 00
-static constexpr u8 MODE_FLAT = 0x08;        // binary mode 01
-static constexpr u8 MODE_APPLICATION = 0x10; // binary mode 10
-static constexpr u8 MODE_OS = 0x18;          // binary mode 11
-static constexpr u8 PAGE_SHIFT = 5;
-} // namespace latch
-
-// Shared mapping facts for CPU handlers and debugger clients.  Physical A0-A15
-// always equal the CPU address; the decoder only supplies chip/bank selects.
-// Reads select flash only in mode 00; every memory write selects SRAM.
-struct mapping
-{
-	bool read_flash;
-	u32 read_address;
-	u32 write_address;
-};
-
-constexpr mapping decode(u16 address, u8 value)
-{
-	u8 const mode = value & latch::MODE_MASK;
-	u8 const page = value >> latch::PAGE_SHIFT;
-	u8 bank = value & latch::BANK_MASK;
-	if (mode == latch::MODE_APPLICATION || mode == latch::MODE_OS)
-	{
-		if (address >= mem::COMMON_START)
-			bank = 0;
-		else if (mode == latch::MODE_OS && address >= 0x2000)
-			bank = address < mem::WINDOW_START ? 7 : 7 - page;
-		else if (mode == latch::MODE_APPLICATION && page && address >= mem::APERTURE_START && address < mem::APERTURE_END)
-			bank = 7 - page;
-	}
-	u32 const ram_address = (u32(bank) << 16) | address;
-	bool const flash = mode == latch::MODE_ROM;
-	return { flash, flash ? (u32(page) << 16) | address : ram_address, ram_address };
-}
 
 static_assert(mem::RAM_SIZE == 512 * 1024 && mem::ROM_SIZE == 512 * 1024);
 static_assert(io::controller_port(0xfc - io::SOUND_CTRL_START) == 0 && io::controller_port(0xff - io::SOUND_CTRL_START) == 1);

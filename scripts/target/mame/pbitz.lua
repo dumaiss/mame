@@ -71,7 +71,7 @@ function createProjects_mame_pbitz(_target, _subtarget)
 		MAME_DIR .. "src/mame/pbitz/zephyr80_card_slot.h",
 		MAME_DIR .. "src/mame/pbitz/zephyr80_fatfs.c",
 		MAME_DIR .. "src/mame/pbitz/zephyr80_map.h",
-		MAME_DIR .. "src/mame/pbitz/zephyr80_mk2_map.h",
+		MAME_DIR .. "src/mame/pbitz/zephyr80_dat.h",
 		MAME_DIR .. "src/mame/pbitz/zephyr80_flash.cpp",
 		MAME_DIR .. "src/mame/pbitz/zephyr80_flash.h",
 		MAME_DIR .. "src/mame/pbitz/zephyr80_controller_latch.h",

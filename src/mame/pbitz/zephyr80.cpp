@@ -4,7 +4,7 @@
 #include "emu.h"
 
 #include "zephyr80_map.h"
-#include "zephyr80_mk2_map.h"
+#include "zephyr80_dat.h"
 #include "zephyr80_card.h"
 #include "zephyr80_card_slot.h"
 #include "zephyr80_flash.h"
@@ -65,10 +65,7 @@ constexpr double mix_gain(double left_kohm, double right_kohm)
 	return MIX_SCALE * 0.5 * (10.0 / left_kohm + 10.0 / right_kohm);
 }
 
-// The board both memory configurations share: the CPU, the SIO/CTC, the IO
-// controller, the V9958 and the sound card, the flash and the SRAM.  A
-// subclass is one memory configuration: how the CPU's program accesses reach
-// the flash and the SRAM, and which I/O ports program that mapping.
+// CPU, peripheral and physical-memory devices shared by the machine handlers.
 class zephyr80_board_state : public driver_device
 {
 public:
@@ -100,7 +97,7 @@ protected:
 	virtual u64 debug_phys(u16 address) const = 0;
 
 	// Every peripheral's I/O decode, repeated across the I/O address bits in
-	// `alias` (none for the Mk1 8-bit port space; A15-A8 on Mk2).
+	// `alias` (A15-A8 for peripheral ports).
 	void peripheral_map(address_map &map, offs_t alias) ATTR_COLD;
 
 	required_device<z80_device> m_maincpu;
@@ -119,8 +116,7 @@ protected:
 	// The 512 KiB SRAM, a share of its own: the debugger's `sram` memory view
 	// (and `addr:sram.s` in its commands) and Lua's
 	// manager.machine.memory.shares[":sram"], every byte whatever the mapping
-	// shows.  Mk1 addresses it bank << 16 | A15-A0, Mk2 physical address -
-	// 80000h.
+	// shows. SRAM offsets are physical addresses minus 80000h.
 	memory_share_creator<u8> m_ram;
 
 private:
@@ -212,9 +208,7 @@ void zephyr80_board_state::machine_reset()
 }
 
 // Every peripheral's decode, from IO_DECODER.pld.  `alias` is the set of I/O
-// address bits the decode ignores above the low byte: Mk1's 8-bit port space
-// has none, Mk2's 16-bit port space ignores A15-A8 (the mapper's own ports
-// excepted, see zephyr80mk2_state::io_map).
+// address bits above the low byte are aliases for each peripheral.
 void zephyr80_board_state::peripheral_map(address_map &map, offs_t alias)
 {
 	using namespace zephyr80_map;
@@ -500,7 +494,9 @@ void zephyr80_board_state::board(machine_config &config)
 	sio0b_clock.signal_handler().set(m_sio0, FUNC(z80sio_device::rxtxcb_w));
 }
 
-// Mk1: the 74HC273 memory latch and the MEM_DECODER.pld Rev 13 decoder.
+// The 74LS612 DAT of KonaOS architecture 2.7 (zephyr80_dat.h).
+// Memory accesses translate through the mapper; the mapper's ports are the
+// only part of the I/O map that looks above the low address byte.
 class zephyr80_state : public zephyr80_board_state
 {
 public:
@@ -517,102 +513,7 @@ protected:
 	virtual u64 debug_phys(u16 address) const override;
 
 private:
-	u8 m_latch = 0;
-
-	void mem_map(address_map &map) ATTR_COLD;
-	void io_map(address_map &map) ATTR_COLD;
-
-	u8 mem_r(offs_t offset);
-	void mem_w(offs_t offset, u8 data);
-	u8 mem_latch_r();
-	void mem_latch_w(u8 data);
-};
-
-void zephyr80_state::machine_start()
-{
-	zephyr80_board_state::machine_start();
-	save_item(NAME(m_latch));
-}
-
-void zephyr80_state::machine_reset()
-{
-	zephyr80_board_state::machine_reset();
-	m_latch = 0; // Mode 00, flash page 0, SRAM bank 0.
-}
-
-// SRAM bank << 16 | a, or 80000h + the flash address in mode 00.
-u64 zephyr80_state::debug_phys(u16 address) const
-{
-	auto const mapping = zephyr80_map::decode(address, m_latch);
-	return mapping.read_flash ? zephyr80_map::mem::RAM_SIZE + mapping.read_address : mapping.read_address;
-}
-
-void zephyr80_state::mem_map(address_map &map)
-{
-	map(0x0000, 0xffff).rw(FUNC(zephyr80_state::mem_r), FUNC(zephyr80_state::mem_w));
-}
-
-void zephyr80_state::io_map(address_map &map)
-{
-	using namespace zephyr80_map;
-
-	map.global_mask(0xff);
-
-	// IO_DECODER.pld: $00-$0f is the memory banking latch read/write block.
-	map(io::MEMBANK_START, io::MEMBANK_END).rw(FUNC(zephyr80_state::mem_latch_r), FUNC(zephyr80_state::mem_latch_w));
-
-	peripheral_map(map, 0);
-}
-
-u8 zephyr80_state::mem_r(offs_t offset)
-{
-	auto const mapping = zephyr80_map::decode(u16(offset), m_latch);
-	return mapping.read_flash ? m_flash->read(mapping.read_address) : m_ram[mapping.read_address];
-}
-
-void zephyr80_state::mem_w(offs_t offset, u8 data)
-{
-	m_ram[zephyr80_map::decode(u16(offset), m_latch).write_address] = data;
-}
-
-u8 zephyr80_state::mem_latch_r()
-{
-	return m_latch;
-}
-
-void zephyr80_state::mem_latch_w(u8 data)
-{
-	// 74HC273: Q=D2:D0, binary mode=D4:D3, P=D7:D5.
-	m_latch = data;
-}
-
-void zephyr80_state::zephyr80(machine_config &config)
-{
-	board(config);
-	m_maincpu->set_addrmap(AS_PROGRAM, &zephyr80_state::mem_map);
-	m_maincpu->set_addrmap(AS_IO, &zephyr80_state::io_map);
-}
-
-// Mk2: the 74LS612 DAT of KonaOS architecture 2.7 (zephyr80_mk2_map.h).
-// Memory accesses translate through the mapper; the mapper's ports are the
-// only part of the I/O map that looks above the low address byte.
-class zephyr80mk2_state : public zephyr80_board_state
-{
-public:
-	zephyr80mk2_state(const machine_config &mconfig, device_type type, const char *tag)
-		: zephyr80_board_state(mconfig, type, tag)
-	{
-	}
-
-	void zephyr80mk2(machine_config &config);
-
-protected:
-	virtual void machine_start() override ATTR_COLD;
-	virtual void machine_reset() override ATTR_COLD;
-	virtual u64 debug_phys(u16 address) const override;
-
-private:
-	zephyr80_mk2_map::mapper m_mapper;
+	zephyr80_dat::mapper m_mapper;
 	u32 m_resets = 0; // varies the power-on entry pattern; not machine state
 
 	void mem_map(address_map &map) ATTR_COLD;
@@ -625,14 +526,14 @@ private:
 	void control_w(u8 data);
 };
 
-void zephyr80mk2_state::machine_start()
+void zephyr80_state::machine_start()
 {
 	zephyr80_board_state::machine_start();
 	save_item(NAME(m_mapper.entry));
 	save_item(NAME(m_mapper.control));
 }
 
-void zephyr80mk2_state::machine_reset()
+void zephyr80_state::machine_reset()
 {
 	zephyr80_board_state::machine_reset();
 	// ~RESET selects the system bank and pass mode; the LS612's entries hold
@@ -641,73 +542,70 @@ void zephyr80mk2_state::machine_reset()
 }
 
 // The physical address (ROM 00000h-7FFFFh, SRAM 80000h-FFFFFh).
-u64 zephyr80mk2_state::debug_phys(u16 address) const
+u64 zephyr80_state::debug_phys(u16 address) const
 {
 	return m_mapper.translate(address).address;
 }
 
-void zephyr80mk2_state::mem_map(address_map &map)
+void zephyr80_state::mem_map(address_map &map)
 {
-	map(0x0000, 0xffff).rw(FUNC(zephyr80mk2_state::mem_r), FUNC(zephyr80mk2_state::mem_w));
+	map(0x0000, 0xffff).rw(FUNC(zephyr80_state::mem_r), FUNC(zephyr80_state::mem_w));
 }
 
 // The Z80 core presents the whole 16-bit port: OUT (n),A puts A on A15-A8,
 // OUT (C),A and the block outputs put B (decremented first for OUTI/OTIR).
 // Entries answer at low byte 00h-0Fh with A15 = 0, the control register at
-// 800Fh, and A14-A8 alias (zephyr80_mk2_map.h).  No mapper port reads back.
+// 800Fh, and A14-A8 alias (zephyr80_dat.h).  No mapper port reads back.
 // Every other device decodes the low byte alone.
-void zephyr80mk2_state::io_map(address_map &map)
+void zephyr80_state::io_map(address_map &map)
 {
-	using namespace zephyr80_mk2_map;
+	using namespace zephyr80_dat;
 
-	map(io::ENTRY_FIRST, io::ENTRY_LAST).mirror(io::A14_A8_ALIAS).w(FUNC(zephyr80mk2_state::entry_w));
+	map(io::ENTRY_FIRST, io::ENTRY_LAST).mirror(io::A14_A8_ALIAS).w(FUNC(zephyr80_state::entry_w));
 	map(io::NO_REGISTER_FIRST, io::NO_REGISTER_LAST).mirror(io::A14_A8_ALIAS).nopw();
-	map(io::CONTROL_PORT, io::CONTROL_PORT).mirror(io::A14_A8_ALIAS).w(FUNC(zephyr80mk2_state::control_w));
-	map(io::ENTRY_FIRST, io::ENTRY_LAST).mirror(io::A15_A8_ALIAS).r(FUNC(zephyr80mk2_state::mapper_r));
+	map(io::CONTROL_PORT, io::CONTROL_PORT).mirror(io::A14_A8_ALIAS).w(FUNC(zephyr80_state::control_w));
+	map(io::ENTRY_FIRST, io::ENTRY_LAST).mirror(io::A15_A8_ALIAS).r(FUNC(zephyr80_state::mapper_r));
 
 	peripheral_map(map, io::A15_A8_ALIAS);
 }
 
 // ROM (physical pages 00h-3Fh) is never written: no shadow RAM sits under it.
-u8 zephyr80mk2_state::mem_r(offs_t offset)
+u8 zephyr80_state::mem_r(offs_t offset)
 {
 	auto const where = m_mapper.translate(u16(offset));
-	return where.rom ? m_flash->read(where.address) : m_ram[where.address - zephyr80_mk2_map::SRAM_BASE];
+	return where.rom ? m_flash->read(where.address) : m_ram[where.address - zephyr80_dat::SRAM_BASE];
 }
 
-void zephyr80mk2_state::mem_w(offs_t offset, u8 data)
+void zephyr80_state::mem_w(offs_t offset, u8 data)
 {
 	auto const where = m_mapper.translate(u16(offset));
 	if (!where.rom)
-		m_ram[where.address - zephyr80_mk2_map::SRAM_BASE] = data;
+		m_ram[where.address - zephyr80_dat::SRAM_BASE] = data;
 }
 
-u8 zephyr80mk2_state::mapper_r()
+u8 zephyr80_state::mapper_r()
 {
-	return zephyr80_mk2_map::io::READBACK;
+	return zephyr80_dat::io::READBACK;
 }
 
-void zephyr80mk2_state::entry_w(offs_t offset, u8 data)
+void zephyr80_state::entry_w(offs_t offset, u8 data)
 {
 	m_mapper.write_entry(offset, data);
 }
 
-void zephyr80mk2_state::control_w(u8 data)
+void zephyr80_state::control_w(u8 data)
 {
 	m_mapper.write_control(data);
 }
 
-void zephyr80mk2_state::zephyr80mk2(machine_config &config)
+void zephyr80_state::zephyr80(machine_config &config)
 {
 	board(config);
-	m_maincpu->set_addrmap(AS_PROGRAM, &zephyr80mk2_state::mem_map);
-	m_maincpu->set_addrmap(AS_IO, &zephyr80mk2_state::io_map);
+	m_maincpu->set_addrmap(AS_PROGRAM, &zephyr80_state::mem_map);
+	m_maincpu->set_addrmap(AS_IO, &zephyr80_state::io_map);
 }
 
 ROM_START(zephyr80)
-ROM_END
-
-ROM_START(zephyr80mk2)
 ROM_END
 
 } // anonymous namespace
@@ -715,5 +613,3 @@ ROM_END
 
 COMP(2026, zephyr80, 0, 0, zephyr80, 0, zephyr80_state, empty_init,
 	"Kitamura", "Zephyr-80", MACHINE_SUPPORTS_SAVE)
-COMP(2026, zephyr80mk2, 0, 0, zephyr80mk2, 0, zephyr80mk2_state, empty_init,
-	"Kitamura", "Zephyr-80 Mk2", MACHINE_SUPPORTS_SAVE)

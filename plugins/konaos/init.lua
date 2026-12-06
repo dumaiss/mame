@@ -1,35 +1,12 @@
 -- license:BSD-3-Clause
 -- copyright-holders:Kitamura
--- KonaOS developer tooling for the zephyr80 machines.
---
---   konaos.load_os(map)             the nucleus symbols (konaos.map)
---   konaos.load_program(map)        a program: its map, placement.json, EXE
---                                   manifest and EXE beside it
---   konaos.find(spec)               every symbol a name matches
---   konaos.where(spec)              one symbol: image, zone, logical and
---                                   physical addresses
---   konaos.bp(spec[, action])       a breakpoint that stops only in the
---                                   symbol's own physical bank (-debug)
---   konaos.here()                   the symbol at the stopped PC
---   konaos.translate([expr])        where a logical address goes under the
---                                   machine's mapping: device, physical
---                                   address (-debug; also on zephyr80mk2,
---                                   where the bank functions are refused)
---   konaos.sram(phys[, n])          SRAM bytes by physical address, any bank
---                                   (Mk2: 80000h and up)
---   konaos.vram(addr[, n])          VRAM bytes (the V9958's 128 KiB)
---   konaos.console                  the GRAPHIC6 console: read, find, capture
---   konaos.keys                     typing on the USB keyboard
---
--- The functions raise an error with a plain message when an input is
--- missing or a name is ambiguous; konaos.diagnostics lists the warnings.
--- `-plugin konaos` loads it; MAME's Lua console (-console) reaches it as
--- `konaos`, scripts as emu.plugin.konaos.  KONAOS_SESSION names a session
--- file (the SDK's `make run`): stage, prompt, command, capture.
+-- KonaOS tools: phys/translate/here (-debug), sram, vram, console and keys.
+-- Physical SRAM addresses are 80000h-FFFFFh; ROM is 00000h-7FFFFh.
+-- KONAOS_SESSION names the SDK run-session file.
 local exports = {
 	name = "konaos",
 	version = "1.0",
-	description = "KonaOS on zephyr80: symbols, bank-aware breakpoints, physical memory, console capture, SDK runs",
+	description = "KonaOS on zephyr80: physical memory, console capture, SDK runs",
 	license = "BSD-3-Clause",
 	author = { name = "Kitamura" } }
 

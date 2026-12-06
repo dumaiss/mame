@@ -21,17 +21,10 @@ end
 local function u16(data, at) return data:byte(at + 1) | (data:byte(at + 2) << 8) end
 local function u32(data, at) return u16(data, at) | (u16(data, at + 2) << 16) end
 
--- The ROMFS: "KRFS" at flash page 2, logical bytes spread over the 0000h-
--- BFFFh window of pages 2-7.
+-- ROMFS starts at physical ROM page 08h; its pages form a contiguous extent.
 local function romfs_read(image, logical, length)
-	local out = {}
-	while length > 0 do
-		local page, offset = 2 + logical // 0xc000, logical % 0xc000
-		local take = math.min(length, 0xc000 - offset)
-		out[#out + 1] = image:sub(page * 0x10000 + offset + 1, page * 0x10000 + offset + take)
-		logical, length = logical + take, length - take
-	end
-	return table.concat(out)
+    local start = 0x08 * 0x2000 + logical
+    return image:sub(start + 1, start + length)
 end
 
 -- The console font, glyph-major (code * 8 + row), from a KonaOS flash image.

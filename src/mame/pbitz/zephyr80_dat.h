@@ -1,20 +1,19 @@
 // license:BSD-3-Clause
 // copyright-holders:Kitamura
 
-#ifndef MAME_PBITZ_ZEPHYR80_MK2_MAP_H
-#define MAME_PBITZ_ZEPHYR80_MK2_MAP_H
+#ifndef MAME_PBITZ_ZEPHYR80_DAT_H
+#define MAME_PBITZ_ZEPHYR80_DAT_H
 
 #pragma once
 
 #include "osdcomm.h"
 
 
-// The Zephyr-80 Mk2 memory mapper: a 74LS612 DAT (KonaOS architecture 2.7).
+// The Zephyr-80 memory mapper: a 74LS612 DAT (KonaOS architecture 2.7).
 // Sixteen 7-bit page entries (system 0-7, working 8-15) translate the Z80's
 // 64 KiB logical space in 8 KiB pages over a 1 MiB physical space of 128
 // pages: pages 00h-3Fh are the 512 KiB ROM (physical 00000h-7FFFFh), pages
-// 40h-7Fh the 512 KiB SRAM (80000h-FFFFFh).  Nothing here is the Mk1 latch
-// decoder (zephyr80_map.h): there are no modes, windows or ROM/RAM shadowing.
+// 40h-7Fh the 512 KiB SRAM (80000h-FFFFFh).
 //
 // Programming, from the full 16-bit I/O address the Z80 core presents
 // (`OUT (n),A` drives A on A15-A8, `OUT (C),A` and block output drive B):
@@ -28,7 +27,7 @@
 // mapper port reads back (the idle bus, FFh).  The machine's I/O map applies
 // these constants; the translation below is shared by the CPU's accesses, the
 // debugger's phys() and the plugin.
-namespace zephyr80_mk2_map {
+namespace zephyr80_dat {
 
 namespace io {
 static constexpr u32 ENTRY_FIRST = 0x0000;     // I/O A15 = 0, low byte 00h-0Fh
@@ -99,6 +98,6 @@ struct mapper
 static_assert(ENTRIES == 16 && ROM_SIZE == SRAM_BASE && SRAM_BASE + SRAM_SIZE == 0x100000);
 static_assert((io::ENTRY_LAST & io::A14_A8_ALIAS) == 0 && (io::CONTROL_PORT & io::A14_A8_ALIAS) == 0);
 
-} // namespace zephyr80_mk2_map
+} // namespace zephyr80_dat
 
-#endif // MAME_PBITZ_ZEPHYR80_MK2_MAP_H
+#endif // MAME_PBITZ_ZEPHYR80_DAT_H

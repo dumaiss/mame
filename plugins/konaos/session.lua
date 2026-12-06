@@ -6,9 +6,6 @@
 --
 --   command     the line to type (/fs/HELLO.EXE args)
 --   prompt      the shell prompt (default "/> ", the card root)
---   osmap       konaos.map, for symbols and launches (optional)
---   program     a program's link map (optional, repeatable)
---   break       a symbol to break at (repeatable; needs -debug)
 --   capture     the file every changed screen is appended to
 --   result      the file the outcome is written to
 --   exit        1: end MAME once the program has returned
@@ -23,7 +20,7 @@ local S = {}
 local function parse(path)
 	local f = io.open(path, "r")
 	if not f then error("konaos: session file " .. path .. " is missing", 0) end
-	local conf = { program = {}, ["break"] = {} }
+	local conf = {}
 	for line in f:lines() do
 		local key, value = line:match("^([%w_]+)\t(.*)$")
 		if key then
@@ -80,8 +77,6 @@ function S.start(api, path)
 	end
 
 	local body = coroutine.create(function()
-		if conf.osmap and conf.osmap ~= "" then api.load_os(conf.osmap) end
-		for _, map in ipairs(conf.program) do api.load_program(map) end
 		console.load_font()
 		if conf.capture then console.capture(conf.capture) end
 		wait(function()
@@ -90,10 +85,6 @@ function S.start(api, path)
 			local i, rest = last_prompt(rows)
 			return i and rest == ""
 		end, timeout, "shell prompt " .. string.format("%q", prompt), "no-prompt")
-		for _, spec in ipairs(conf["break"]) do
-			local r = api.bp(spec)
-			emu.print_info("konaos: breakpoint " .. (r.pending and (spec .. " pending (" .. r.pending .. ")") or r.text))
-		end
 		local started = manager.machine.time:as_double()
 		keys.queue(conf.command .. "\r")
 		wait(keys.idle, 10, "keyboard", "error")
@@ -118,30 +109,7 @@ function S.start(api, path)
 			manager.machine.time:as_double() - started), output)
 	end)
 
-	-- A stop at one of the session's breakpoints is reported once (the
-	-- debugger's periodic callback runs while it is stopped).
-	local reported, started
-	emu.register_periodic(function()
-		if not started then return end
-		local debugger = manager.machine.debugger
-		if not debugger or debugger.execution_state ~= "stop" then
-			reported = nil
-			return
-		end
-		local cpu = manager.machine.devices[":maincpu"]
-		local pc = cpu.state["PC"].value
-		if reported == pc then return end
-		for _, r in ipairs(api.breakpoints) do
-			if r.index and r.symbol.value == pc then
-				reported = pc
-				emu.print_info(string.format("konaos: stopped at %s:%s (%s)", r.symbol.image, r.symbol.name, api.here()))
-				break
-			end
-		end
-	end)
-
 	S.handle = emu.add_machine_frame_notifier(function()
-		started = true
 		if done or coroutine.status(body) ~= "suspended" then return end
 		local ok, err = coroutine.resume(body)
 		if not ok then
