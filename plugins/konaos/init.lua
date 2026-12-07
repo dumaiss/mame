@@ -1,7 +1,7 @@
 -- license:BSD-3-Clause
 -- copyright-holders:Kitamura
 -- KonaOS tools: phys/translate/here (-debug), sram, vram, console and keys.
--- Physical SRAM addresses are 80000h-FFFFFh; ROM is 00000h-7FFFFh.
+-- Physical SRAM is 100000h-1FFFFFh; ROM 000000h-07FFFFh, absent PMA 080000h-0FFFFFh.
 -- KONAOS_SESSION names the SDK run-session file.
 local exports = {
 	name = "konaos",

@@ -113,10 +113,10 @@ protected:
 	// The IO controller's SD socket; -card and -carddir insert its media.
 	zephyr80_card_socket m_card;
 
-	// The 512 KiB SRAM, a share of its own: the debugger's `sram` memory view
+	// The 1 MiB SRAM, a share of its own: the debugger's `sram` memory view
 	// (and `addr:sram.s` in its commands) and Lua's
 	// manager.machine.memory.shares[":sram"], every byte whatever the mapping
-	// shows. SRAM offsets are physical addresses minus 80000h.
+	// shows. SRAM offsets are physical addresses minus 100000h.
 	memory_share_creator<u8> m_ram;
 
 private:
@@ -541,7 +541,7 @@ void zephyr80_state::machine_reset()
 	m_mapper.reset(++m_resets);
 }
 
-// The physical address (ROM 00000h-7FFFFh, SRAM 80000h-FFFFFh).
+// The 21-bit physical address, including the absent PMA region.
 u64 zephyr80_state::debug_phys(u16 address) const
 {
 	return m_mapper.translate(address).address;
@@ -569,17 +569,23 @@ void zephyr80_state::io_map(address_map &map)
 	peripheral_map(map, io::A15_A8_ALIAS);
 }
 
-// ROM (physical pages 00h-3Fh) is never written: no shadow RAM sits under it.
+// ROM is read-only; absent PMA reads FFh and ignores writes. Neither has shadow RAM.
 u8 zephyr80_state::mem_r(offs_t offset)
 {
 	auto const where = m_mapper.translate(u16(offset));
-	return where.rom ? m_flash->read(where.address) : m_ram[where.address - zephyr80_dat::SRAM_BASE];
+	switch (where.device)
+	{
+	case zephyr80_dat::region::ROM: return m_flash->read(where.address);
+	case zephyr80_dat::region::PMA: return 0xff;
+	case zephyr80_dat::region::SRAM: return m_ram[where.address - zephyr80_dat::SRAM_BASE];
+	}
+	return 0xff;
 }
 
 void zephyr80_state::mem_w(offs_t offset, u8 data)
 {
 	auto const where = m_mapper.translate(u16(offset));
-	if (!where.rom)
+	if (where.device == zephyr80_dat::region::SRAM)
 		m_ram[where.address - zephyr80_dat::SRAM_BASE] = data;
 }
 

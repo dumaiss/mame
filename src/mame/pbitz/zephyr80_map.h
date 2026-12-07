@@ -100,11 +100,11 @@ constexpr bool vdp_config_select(u8 offset)
 
 // Physical memory capacities; translation is defined by zephyr80_dat.h.
 namespace mem {
-static constexpr u32 RAM_SIZE = 0x80000;
+static constexpr u32 RAM_SIZE = 0x100000;
 static constexpr u32 ROM_SIZE = 0x80000;
 } // namespace mem
 
-static_assert(mem::RAM_SIZE == 512 * 1024 && mem::ROM_SIZE == 512 * 1024);
+static_assert(mem::RAM_SIZE == 1024 * 1024 && mem::ROM_SIZE == 512 * 1024);
 static_assert(io::controller_port(0xfc - io::SOUND_CTRL_START) == 0 && io::controller_port(0xff - io::SOUND_CTRL_START) == 1);
 static_assert(io::ctc_channel(0) == 0 && io::ctc_channel(1) == 2 && io::ctc_channel(2) == 1 && io::ctc_channel(3) == 3);
 static_assert(!io::vdp_config_select(0x03) && io::vdp_config_select(0x04) && io::vdp_config_select(0x07) && !io::vdp_config_select(0x18) && io::vdp_config_select(0x1c));

@@ -2,7 +2,7 @@
 -- copyright-holders:Kitamura
 -- Physical memory inspection for the Zephyr-80 DAT machine.
 local M = {}
-local SRAM_BASE = 0x80000
+local SRAM_BASE = 0x100000
 
 local function fail(fmt, ...)
     error("konaos: " .. string.format(fmt, ...), 0)
@@ -20,7 +20,7 @@ function M.sram(phys, n)
     if not s then fail("this machine has no :sram share") end
     local length = n or 1
     if length < 0 or phys < SRAM_BASE or phys + length > SRAM_BASE + s.size then
-        fail("%05X is outside SRAM (80000h-FFFFFh)", phys)
+        fail("%06X is outside SRAM (100000h-1FFFFFh)", phys)
     end
     local offset = phys - SRAM_BASE
     if not n then return s:read_u8(offset) end
@@ -50,7 +50,7 @@ end
 -- Return the device name and physical address for a debugger expression.
 function M.translate(expression)
     local address = M.phys(expression)
-    return address >= SRAM_BASE and "sram" or "rom", address
+    return address >= SRAM_BASE and "sram" or (address >= 0x80000 and "pma" or "rom"), address
 end
 
 function M.here()
