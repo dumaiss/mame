@@ -281,7 +281,7 @@ private:
 	storage::object m_share_file;
 
 	// FS2 (fs2.c)
-	std::array<fs2_file, 2> m_files;
+	std::array<fs2_file, 4> m_files;
 	u32 m_dir_generation;
 	u8 m_dir_cookie;
 	bool m_dir_open;
