@@ -118,6 +118,8 @@ private:
 		BULK_SEND,    // clocking a packet to the Z80
 		BULK_RECEIVE, // clocking the capture window from the Z80
 		BULK_RELEASE, // between a run's packets: waiting for /RTSA to rise
+		REPLY_OFFER,  // /DCDB held until a fresh /RTSB grant
+		REPLY_ACK,    // /DCDB dropped, wait for /RTSB release
 		RESETTING     // CMD_RESET: the host reset follows
 	};
 

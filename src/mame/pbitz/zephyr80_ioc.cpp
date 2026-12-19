@@ -386,9 +386,27 @@ void zephyr80_ioc_device::lane_rts_changed(zephyr80_ioc_lane lane, bool asserted
 		}
 		return;
 	}
-	if (asserted)
+	// The request was released before dispatch. This second assertion
+	// grants the prepared reply. Never clock it until the grant is released.
+	if (asserted && m_phase == REPLY_OFFER)
+	{
+		set_ready(false);
+		m_phase = REPLY_ACK;
+		m_command_timer->adjust(attotime::from_usec(RELEASE_WAIT_US));
+	}
+	else if (!asserted && m_phase == REPLY_ACK)
+	{
+		m_phase = GUARD;
+		m_command_timer->adjust(attotime::from_usec(REPLY_GUARD_US));
+	}
+	else if (asserted)
 	{
 		poll_request();
+	}
+	else if (m_phase == IDLE)
+	{
+		// Late release of a timed-out grant. No fresh request until now.
+		set_ready(true);
 	}
 	else if (m_phase == RELEASE)
 	{
@@ -472,11 +490,20 @@ void zephyr80_ioc_device::serve()
 		end_service();
 		return;
 	}
+	bool const grant = request[2] == zephyr80_ioc_core::REPLY_GRANT;
+	request[2] = 0; // strip transport STATUS before dispatch
 	if (!m_core.dispatch(request, reply))
 		return; // CMD_RESET: host_reset() took over
 	m_reply_length = zephyr80_ioc_core::encode(reply, m_reply);
 	m_count = 0;
 	m_starved = false;
+	if (grant)
+	{
+		m_phase = REPLY_OFFER;
+		set_ready(true);
+		m_command_timer->adjust(attotime::from_msec(BULK_HOST_WAIT_MS));
+		return;
+	}
 	m_phase = GUARD;
 	m_command_timer->adjust(attotime::from_usec(REPLY_GUARD_US));
 }
@@ -498,11 +525,16 @@ void zephyr80_ioc_device::after_reply()
 // (hid_host_task, then the volume service).
 void zephyr80_ioc_device::end_service()
 {
+	// A held ACK-timeout grant is not a new command. Continue idle work,
+	// but keep READY down until the host actually releases /RTSB.
+	bool const held_grant = m_phase == REPLY_ACK;
 	m_phase = IDLE;
 	hid_service();
 	if (m_phase != IDLE)
 		return; // Ctrl+Alt+Esc: the reset follows
 	m_core.idle();
+	if (held_grant)
+		return;
 	set_ready(true);
 	poll_request();
 }
@@ -597,6 +629,16 @@ TIMER_CALLBACK_MEMBER(zephyr80_ioc_device::command_step)
 			m_phase = RELEASE;
 			m_command_timer->adjust(attotime::from_usec(RELEASE_WAIT_US));
 		}
+		break;
+
+	case REPLY_OFFER:
+	case REPLY_ACK:
+		// No reply or bulk clocks after a lost grant.
+		set_ready(false);
+		m_core.abort();
+		m_core.bulk_no_host();
+		m_core.run_end();
+		end_service();
 		break;
 
 	case RELEASE: // /RTSB never rose: no reply

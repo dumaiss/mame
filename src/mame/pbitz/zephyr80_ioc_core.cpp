@@ -565,7 +565,7 @@ u16 zephyr80_ioc_core::crc16(u16 crc, u8 data)
 }
 
 // packet_at: the marker, a command-lane length, the whole packet inside the
-// window, an admitted class, a zero request STATUS and the CRC.
+// window, an admitted class, a supported request STATUS and the CRC.
 bool zephyr80_ioc_core::packet_at(u8 const *packet, unsigned available, frame &request) const
 {
 	if (available < 2 + 2 + FIXED_LEN + 2 || packet[0] != SYNC0 || packet[1] != SYNC1)
@@ -574,7 +574,7 @@ bool zephyr80_ioc_core::packet_at(u8 const *packet, unsigned available, frame &r
 	if (length < FIXED_LEN || length > FIXED_LEN + MAX_DATA || 2 + 2 + length + 2 > available)
 		return false;
 	u8 const type = packet[4];
-	if (!is_command_class(type) || packet[6] != IOC_STATUS_OK)
+	if (!is_command_class(type) || (packet[6] != IOC_STATUS_OK && packet[6] != REPLY_GRANT))
 		return false;
 
 	u16 crc = 0;

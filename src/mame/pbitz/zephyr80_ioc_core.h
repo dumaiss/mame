@@ -45,6 +45,7 @@
 class zephyr80_ioc_core
 {
 public:
+	static constexpr u8 REPLY_GRANT = 0x80; // request STATUS, covered by CRC
 	using frame = std::array<u8, 32>;
 	using storage = zephyr80_ioc_storage;
 
