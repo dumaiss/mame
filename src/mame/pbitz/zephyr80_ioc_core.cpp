@@ -1550,6 +1550,50 @@ void zephyr80_ioc_core::fs2_close_files()
 	}
 }
 
+// find_named_files: the slots that have the file at `path` open, those that
+// write committed first.  FF_FS_LOCK is 0, so the controller must not unlink
+// or rename a file it holds open; every other handle stays good.
+u8 zephyr80_ioc_core::fs2_find_named(char const *path, u8 &named)
+{
+	named = 0;
+	for (unsigned i = 0; i < IOC_FS2_FILE_SLOTS; ++i)
+	{
+		fs2_file &file = m_files[i];
+		if (!file.open)
+			continue;
+		bool same = false;
+		fr const result = m_storage->names(path, file.object, same);
+		if (result == fr::NO_FILE)
+			return IOC_STATUS_OK; // a directory, or nothing
+		if (result != fr::OK)
+			return fs2_map(result);
+		if (!same)
+			continue;
+		if (file.writable)
+		{
+			u8 const status = fs2_map(m_storage->sync(file.object));
+			if (status != IOC_STATUS_OK)
+				return status;
+		}
+		named |= u8(1 << i);
+	}
+	return IOC_STATUS_OK;
+}
+
+// close_named_files: after the operation, and only if it succeeded.
+void zephyr80_ioc_core::fs2_close_named(u8 named)
+{
+	for (unsigned i = 0; i < IOC_FS2_FILE_SLOTS; ++i)
+	{
+		if (!(named & (1 << i)))
+			continue;
+		m_storage->close(m_files[i].object);
+		m_files[i].open = false;
+		m_files[i].writable = false;
+		m_files[i].position = 0;
+	}
+}
+
 // fs2_media_invalidated: every context closed, the generation advanced
 // (never to zero), the resolver back at the root.
 void zephyr80_ioc_core::fs2_media_invalidated()
@@ -2027,8 +2071,7 @@ void zephyr80_ioc_core::fs2_write(frame const &request, frame &reply)
 	arm_receive(BUF_CHUNK, length, id, CMD_FS2_WRITE, request[OFF_SEQ], COMMIT_FS2);
 }
 
-// UNLINK, MKDIR, RMDIR.  FF_FS_LOCK is 0, so removing closes every open
-// FS2 file first.
+// UNLINK, MKDIR, RMDIR.  Removing a file closes the handles on that file.
 void zephyr80_ioc_core::fs2_namespace(frame const &request, frame &reply, u8 cls, u8 op)
 {
 	char path[RESOLVER_MAX + 1];
@@ -2041,8 +2084,14 @@ void zephyr80_ioc_core::fs2_namespace(frame const &request, frame &reply, u8 cls
 			status = fs2_map(m_storage->mkdir(path));
 		else
 		{
-			fs2_close_files();
-			status = fs2_map(m_storage->unlink(path));
+			u8 named;
+			status = fs2_find_named(path, named);
+			if (status == IOC_STATUS_OK)
+			{
+				status = fs2_map(m_storage->unlink(path));
+				if (status == IOC_STATUS_OK)
+					fs2_close_named(named);
+			}
 		}
 	}
 	reply_init(request, reply, cls, status, 0);
@@ -2062,8 +2111,14 @@ void zephyr80_ioc_core::fs2_rename(frame const &request, frame &reply)
 		status = IOC_STATUS_FS2_EXISTS;
 	if (status == IOC_STATUS_OK)
 	{
-		fs2_close_files();
-		status = fs2_map(m_storage->rename(from, to));
+		u8 named;
+		status = fs2_find_named(from, named);
+		if (status == IOC_STATUS_OK)
+		{
+			status = fs2_map(m_storage->rename(from, to));
+			if (status == IOC_STATUS_OK)
+				fs2_close_named(named);
+		}
 	}
 	reply_init(request, reply, RSP_FS2_RENAME, status, 0);
 }

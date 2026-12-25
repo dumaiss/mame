@@ -216,6 +216,8 @@ private:
 	void fs2_rename(frame const &request, frame &reply);
 	void fs2_media_invalidated();
 	void fs2_close_files();
+	u8 fs2_find_named(char const *path, u8 &named);
+	void fs2_close_named(u8 named);
 	void fs2_root_path();
 	u8 fs2_map(fr result);
 	u8 fs2_need_fs();

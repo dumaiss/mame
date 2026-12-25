@@ -819,6 +819,33 @@ zephyr80_card_socket::fr zephyr80_card_socket::sync(object file)
 	return std::fflush(o->file) == 0 ? fr::OK : fr::DISK_ERR;
 }
 
+zephyr80_card_socket::fr zephyr80_card_socket::names(char const *path, object file, bool &same)
+{
+	same = false;
+	if (fat_slot(file, slot::FAT_FILE))
+	{
+		FIL probe;
+		fr const result = fr(f_open(&probe, path, FA_READ));
+		if (result == fr::OK)
+			same = probe.dir_sect == m_fat->fil[file].dir_sect && probe.dir_ptr == m_fat->fil[file].dir_ptr;
+		return result;
+	}
+	objslot *o;
+	fr result = host_slot(file, slot::HOST_FILE, o);
+	if (result != fr::OK)
+		return result;
+	result = folder_access(false);
+	walk_result w;
+	if (result == fr::OK)
+		result = walk(path, w);
+	if (result != fr::OK)
+		return result;
+	if (w.root || !w.found || w.entry.dir)
+		return fr::NO_FILE;
+	same = w.entry.host == o->host;
+	return fr::OK;
+}
+
 zephyr80_card_socket::fr zephyr80_card_socket::opendir(char const *path, object &dir)
 {
 	if (m_folder_mounted)

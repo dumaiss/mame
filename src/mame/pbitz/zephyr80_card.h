@@ -101,6 +101,7 @@ public:
 	virtual fr write(object file, u8 const *data, u16 length, u16 &done) override;
 	virtual fr truncate(object file) override;
 	virtual fr sync(object file) override;
+	virtual fr names(char const *path, object file, bool &same) override;
 	virtual fr opendir(char const *path, object &dir) override;
 	virtual fr readdir(object dir, entry &info) override;
 	virtual fr closedir(object dir) override;

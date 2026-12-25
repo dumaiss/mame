@@ -131,6 +131,9 @@ public:
 	virtual fr write(object file, u8 const *data, u16 length, u16 &done) = 0;
 	virtual fr truncate(object file) = 0;                    // at the position
 	virtual fr sync(object file) = 0;
+	// Whether `path` is the file open as `file` (fs2.c find_named_files
+	// compares directory entries).  A directory or a missing name: NO_FILE.
+	virtual fr names(char const *path, object file, bool &same) = 0;
 	virtual fr opendir(char const *path, object &dir) = 0;
 	virtual fr readdir(object dir, entry &info) = 0;         // no "." / ".."
 	virtual fr closedir(object dir) = 0;
