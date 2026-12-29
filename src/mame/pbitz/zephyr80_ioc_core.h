@@ -41,7 +41,8 @@
 // Media come from a zephyr80_ioc_storage backend, the card socket; an empty
 // socket answers as the firmware does with no card in it.  Keyboard input is
 // the HID module (zephyr80_ioc_hid): HID_INPUT drains its queue and
-// HID_STATUS page 0 reports its keyboard.
+// HID_STATUS page 0 reports its keyboard. HID_SERVICE controls the shared
+// keyboard and mouse doorbell and fetches the selected sources.
 class zephyr80_ioc_core
 {
 public:
@@ -149,6 +150,7 @@ private:
 	void hid_status(frame const &request, frame &reply) const;
 	void hid_input(frame const &request, frame &reply);
 	void hid_mouse(frame const &request, frame &reply);
+	void hid_service(frame const &request, frame &reply);
 
 	// Bulk (bulk_channel.c)
 	u8 next_xfer_id();

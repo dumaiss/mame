@@ -17,7 +17,7 @@
 //   - the terminal input queue (input_reserve, input_put_unchecked,
 //     hid_input_get): 128 bytes, a key's translation admitted whole or not
 //     at all, a refusal counting one saturating drop; /CTSB, the doorbell,
-//     asserted while the queue holds anything;
+//     asserted for enabled keyboard and mouse activity;
 //   - translate_key: the TinyUSB US boot table (HID_KEYCODE_TO_ASCII) with
 //     Shift and CapsLock, Ctrl letters and punctuation to control bytes, the
 //     keypad's navigation layer while NumLock is off, VT100 arrows, Home/End
@@ -36,8 +36,8 @@
 //   - the mouse, the dongle's second HID interface: 7-byte reports (ID 02,
 //     buttons, X and Y as two 12-bit signed fields, wheel, horizontal
 //     scroll) decoded into running totals, the buttons held and, since the
-//     last take, the motion capped at +/-32767 and the buttons pressed
-//     (hid_mouse_take, which clears them); an interface whose protocol is the
+//     last take, the motion capped at +/-32767 and both edge sets
+//     (hid_mouse_take clears motion, edges and activity); an interface whose protocol is the
 //     boot mouse is ignored at mount, as the firmware does;
 //   - the F310 gamepads: a mount takes the first free of two slots, each slot
 //     polled every GAMEPAD_POLL_MS after its last report, each report
@@ -70,12 +70,13 @@ public:
 	static constexpr u16 F310_VID = 0x046d, F310_PID = 0xc216;
 	static constexpr u8 HID_MOUSE_MOUNTED = 0x01, HID_MOUSE_DECODED = 0x02;
 
-	// HidMouseRead: what CMD_HID_MOUSE answers.
+	// HidMouseRead. Only HID_SERVICE returns the release byte.
 	struct mouse_read
 	{
 		u8 flags;
 		u8 buttons;
 		u8 pressed;
+		u8 released;
 		s16 dx;
 		s16 dy;
 		s16 wheel;
@@ -146,11 +147,15 @@ public:
 	u8 queued() const { return m_count; }
 	u8 dropped() const { return m_dropped; }
 
+	// hid_pending and hid_notify. Masking a cause never consumes it.
+	u8 pending() const { return (m_count ? 1 : 0) | (m_mouse_active ? 2 : 0); }
+	void notify(u8 mask) { m_notify_mask = mask; update_line(); }
+
 	// The mouse (the dongle's second HID interface).  mount_mouse is
 	// tuh_hid_mount_cb for an interface of `protocol` (the boot mouse, 2, is
 	// ignored); it needs the keyboard first, as a protocol-0 interface arriving
-	// before it would be the keyboard.  unmount_mouse is tuh_hid_umount_cb: the buttons held, the
-	// decode flag and the pending motion clear, the running totals stay.
+	// before it would be the keyboard.  unmount_mouse is tuh_hid_umount_cb: held buttons
+	// are released and unread input survives until the next take.
 	// mouse_report is tuh_hid_report_received_cb for that interface; take is
 	// hid_mouse_take.
 	bool mount_mouse(u8 protocol = 0);
@@ -203,6 +208,7 @@ private:
 	void pad_release(u8 slot);
 	static u8 keypad_for_report(u8 const *report, unsigned length);
 
+	void update_line() { m_doorbell.hid_doorbell((pending() & m_notify_mask) != 0); }
 	doorbell &m_doorbell;
 
 	// input_queue
@@ -254,6 +260,9 @@ private:
 	bool m_mouse_decoded;
 	s16 m_pend_x, m_pend_y, m_pend_wheel;      // since the last take, capped
 	u8 m_mouse_pressed;
+	u8 m_mouse_released = 0;
+	bool m_mouse_active = false;
+	u8 m_notify_mask = 1;
 };
 
 template <typename Save>
@@ -303,6 +312,9 @@ void zephyr80_ioc_hid::save_state(Save &&save)
 	save(m_pend_y, "hid.m_pend_y");
 	save(m_pend_wheel, "hid.m_pend_wheel");
 	save(m_mouse_pressed, "hid.m_mouse_pressed");
+	save(m_mouse_released, "hid.m_mouse_released");
+	save(m_mouse_active, "hid.m_mouse_active");
+	save(m_notify_mask, "hid.m_notify_mask");
 }
 
 #endif // MAME_PBITZ_ZEPHYR80_IOC_HID_H

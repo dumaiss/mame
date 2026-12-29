@@ -126,7 +126,9 @@ void zephyr80_ioc_hid::reset()
 	m_mouse_decoded = false;
 	m_pend_x = m_pend_y = m_pend_wheel = 0;
 	m_mouse_pressed = 0;
-	m_doorbell.hid_doorbell(false);
+	m_mouse_released = 0;
+	m_mouse_active = false;
+	notify(1);
 }
 
 // tuh_mount_cb and tuh_umount_cb: the device counters of HID_STATUS page 6.
@@ -198,7 +200,7 @@ bool zephyr80_ioc_hid::put(u8 const *bytes, unsigned length)
 		m_head = (m_head + 1) & (QUEUE - 1);
 		m_count++;
 	}
-	m_doorbell.hid_doorbell(m_count != 0);
+	update_line();
 	return true;
 }
 
@@ -209,7 +211,7 @@ u8 zephyr80_ioc_hid::get()
 	u8 const value = m_queue[m_tail];
 	m_tail = (m_tail + 1) & (QUEUE - 1);
 	m_count--;
-	m_doorbell.hid_doorbell(m_count != 0);
+	update_line();
 	return value;
 }
 
@@ -492,10 +494,11 @@ void zephyr80_ioc_hid::unmount_mouse()
 	if (m_other_addr == 0)
 		return;
 	m_other_addr = 0;
+	m_mouse_released |= m_mouse_buttons;
+	m_mouse_active |= m_mouse_buttons != 0;
 	m_mouse_buttons = 0;
 	m_mouse_decoded = false;
-	m_pend_x = m_pend_y = m_pend_wheel = 0;
-	m_mouse_pressed = 0;
+	update_line();
 }
 
 namespace {
@@ -535,6 +538,10 @@ void zephyr80_ioc_hid::mouse_report(u8 const *report, unsigned length)
 	u16 dy = u16(report[3] >> 4) | (u16(report[4]) << 4);
 	if (dy & 0x0800)
 		dy |= 0xf000;
+	// Opposite motion may cancel. Activity and each edge survive until take.
+	if (dx || dy || report[5] || report[1] != m_mouse_buttons)
+		m_mouse_active = true;
+	m_mouse_released |= u8(m_mouse_buttons & u8(~report[1]));
 	m_mouse_pressed |= u8(report[1] & u8(~m_mouse_buttons));
 	m_mouse_buttons = report[1];
 	m_mouse_decoded = true;
@@ -544,21 +551,25 @@ void zephyr80_ioc_hid::mouse_report(u8 const *report, unsigned length)
 	m_pend_x = capped_add(m_pend_x, s16(dx));
 	m_pend_y = capped_add(m_pend_y, s16(dy));
 	m_pend_wheel = capped_add(m_pend_wheel, s16(s8(report[5])));
+	update_line();
 }
 
-// hid_mouse_take: flags, the buttons held, the buttons pressed since the last
-// take, and the motion since it; the take clears the last two and the motion.
+// hid_mouse_take clears activity, both edge sets and motion. Held levels stay.
 zephyr80_ioc_hid::mouse_read zephyr80_ioc_hid::mouse_take()
 {
 	mouse_read out;
 	out.flags = u8((m_other_addr != 0 ? HID_MOUSE_MOUNTED : 0) | (m_mouse_decoded ? HID_MOUSE_DECODED : 0));
 	out.buttons = m_mouse_buttons;
 	out.pressed = m_mouse_pressed;
+	out.released = m_mouse_released;
 	out.dx = m_pend_x;
 	out.dy = m_pend_y;
 	out.wheel = m_pend_wheel;
 	m_mouse_pressed = 0;
 	m_pend_x = m_pend_y = m_pend_wheel = 0;
+	m_mouse_released = 0;
+	m_mouse_active = false;
+	update_line();
 	return out;
 }
 

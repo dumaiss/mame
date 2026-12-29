@@ -36,6 +36,7 @@ constexpr u8 CMD_SD_READ_BLOCK = 0x0f;
 constexpr u8 CMD_VOL_MOUNT = 0x10;
 constexpr u8 CMD_VOL_INFO = 0x11;
 constexpr u8 CMD_HID_MOUSE = 0x12;
+constexpr u8 CMD_HID_SERVICE = 0x13;
 constexpr u8 CMD_FS_OPENDIR = 0x20;
 constexpr u8 CMD_FS_READDIR = 0x21;
 constexpr u8 CMD_FS_OPEN = 0x22;
@@ -82,6 +83,7 @@ constexpr u8 RSP_SD_READ_BLOCK = 0x8f;
 constexpr u8 RSP_VOL_MOUNT = 0x90;
 constexpr u8 RSP_VOL_INFO = 0x91;
 constexpr u8 RSP_HID_MOUSE = 0x92;
+constexpr u8 RSP_HID_SERVICE = 0x93;
 constexpr u8 RSP_FS_OPENDIR = 0xa0;
 constexpr u8 RSP_FS_READDIR = 0xa1;
 constexpr u8 RSP_FS_OPEN = 0xa2;
@@ -156,7 +158,7 @@ constexpr u8 IOC_STATUS_FS2_NO_MEDIA = 0x4b;
 constexpr u8 IOC_STATUS_FS2_IO = 0x4e;
 
 // PING
-constexpr u8 IOC_FW_LEVEL = 76;
+constexpr u8 IOC_FW_LEVEL = 77;
 constexpr unsigned IOC_OFF_PING_LEVEL = 20;
 constexpr unsigned IOC_OFF_PING_POWER = 21;
 constexpr unsigned IOC_OFF_PING_CALLS_LO = 22;
@@ -309,7 +311,7 @@ bool is_command_class(u8 value)
 	case CMD_SD_READ_BULK: case CMD_SD_WRITE_BULK: case CMD_SD_READ_REC:
 	case CMD_SD_READ_BLOCK: case CMD_SD_WRITE_REC: case CMD_SD_FLUSH:
 	case CMD_PROFILE: case CMD_LINK_SYNC: case CMD_HID_STATUS: case CMD_HID_INPUT:
-	case CMD_HID_MOUSE: case CMD_XFER_STATUS: case CMD_VOL_MOUNT: case CMD_VOL_INFO:
+	case CMD_HID_MOUSE: case CMD_HID_SERVICE: case CMD_XFER_STATUS: case CMD_VOL_MOUNT: case CMD_VOL_INFO:
 	case CMD_RT_CLOCK:
 		return true;
 	default:
@@ -673,6 +675,7 @@ bool zephyr80_ioc_core::dispatch(frame const &request, frame &reply)
 	case CMD_HID_STATUS:     hid_status(request, reply); break;
 	case CMD_HID_INPUT:      hid_input(request, reply); break;
 	case CMD_HID_MOUSE:      hid_mouse(request, reply); break;
+	case CMD_HID_SERVICE:    hid_service(request, reply); break;
 	case CMD_SD_FLUSH:       sd_flush(request, reply); break;
 	case CMD_XFER_STATUS:    xfer_status(request, reply); break;
 	case CMD_RT_CLOCK:       rt_clock(request, reply); break;
@@ -2236,17 +2239,54 @@ void zephyr80_ioc_core::hid_input(frame const &request, frame &reply)
 	reply[OFF_PAYLOAD + 1] = m_hid.dropped();
 }
 
-// handler_hid_mouse / hid_mouse_take: flags, the buttons held, the buttons
-// pressed and the motion since the last read, then those cleared.  Flags are
-// zero with no mouse mounted, and the reads are all zero.
+// The first nine bytes are identical for a direct take and HID_SERVICE.
+static void mouse_payload(u8 *data, zephyr80_ioc_hid::mouse_read const &mouse)
+{
+	data[0] = mouse.flags;
+	data[1] = mouse.buttons;
+	data[2] = mouse.pressed;
+	put16(data + 3, u16(mouse.dx));
+	put16(data + 5, u16(mouse.dy));
+	put16(data + 7, u16(mouse.wheel));
+}
+
 void zephyr80_ioc_core::hid_mouse(frame const &request, frame &reply)
 {
-	zephyr80_ioc_hid::mouse_read const mouse = m_hid.mouse_take();
 	reply_init(request, reply, RSP_HID_MOUSE, IOC_STATUS_OK, IOC_HID_MOUSE_PAYLOAD_LEN);
-	reply[OFF_PAYLOAD + 0] = mouse.flags;
-	reply[OFF_PAYLOAD + 1] = mouse.buttons;
-	reply[OFF_PAYLOAD + 2] = mouse.pressed;
-	put16(&reply[OFF_PAYLOAD + 3], u16(mouse.dx));
-	put16(&reply[OFF_PAYLOAD + 5], u16(mouse.dy));
-	put16(&reply[OFF_PAYLOAD + 7], u16(mouse.wheel));
+	mouse_payload(&reply[OFF_PAYLOAD], m_hid.mouse_take());
+}
+
+// handler_hid_service. Dispatch and USB report callbacks are serialized.
+// Validate before touching the queues. Transfer unconsumed causes to the
+// host in the reply, then rearm everything else before the next report.
+void zephyr80_ioc_core::hid_service(frame const &request, frame &reply)
+{
+	u8 const mask = request[OFF_PAYLOAD];
+	u8 const capacity = request[OFF_PAYLOAD + 1];
+	u8 const take = request[OFF_PAYLOAD + 2];
+	if (request[OFF_LEN] == 1 && mask <= 3)
+	{
+		m_hid.notify(mask);
+		reply_init(request, reply, RSP_HID_SERVICE, IOC_STATUS_OK, 1);
+		reply[OFF_PAYLOAD] = mask;
+		return;
+	}
+	if (request[OFF_LEN] != 3 || mask > 3 || take > 1 || capacity > (take ? 13 : 16))
+		return reply_init(request, reply, RSP_HID_SERVICE, IOC_STATUS_ERROR, 0);
+
+	unsigned const count = std::min<unsigned>(m_hid.queued(), capacity);
+	unsigned const keys = take ? 13 : 3;
+	reply_init(request, reply, RSP_HID_SERVICE, IOC_STATUS_OK, u8(keys + count));
+	if (take)
+	{
+		auto const mouse = m_hid.mouse_take();
+		mouse_payload(&reply[OFF_PAYLOAD + 3], mouse);
+		reply[OFF_PAYLOAD + 12] = mouse.released;
+	}
+	for (unsigned i = 0; i < count; ++i)
+		reply[OFF_PAYLOAD + keys + i] = m_hid.get();
+	reply[OFF_PAYLOAD] = m_hid.pending();
+	reply[OFF_PAYLOAD + 1] = m_hid.queued();
+	reply[OFF_PAYLOAD + 2] = m_hid.dropped();
+	m_hid.notify(mask & ~m_hid.pending());
 }
