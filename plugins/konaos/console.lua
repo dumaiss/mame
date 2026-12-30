@@ -21,9 +21,18 @@ end
 local function u16(data, at) return data:byte(at + 1) | (data:byte(at + 2) << 8) end
 local function u32(data, at) return u16(data, at) | (u16(data, at + 2) << 16) end
 
--- ROMFS starts at physical ROM page 08h; its pages form a contiguous extent.
+-- The ROMFS is contiguous.  It starts at page 17h of an image, which starts
+-- at flash page 0 or, behind the boot loader, at 1.  Images without a header
+-- (before 2026-12-29) have it at page 08h.
+local function romfs_page(image)
+	for first = 0, 1 do
+		if image:sub(first * 0x2000 + 0xe1, first * 0x2000 + 0xe6) == "KonaOS" then return first + 0x17 end
+	end
+	return 0x08
+end
+
 local function romfs_read(image, logical, length)
-    local start = 0x08 * 0x2000 + logical
+    local start = romfs_page(image) * 0x2000 + logical
     return image:sub(start + 1, start + length)
 end
 
