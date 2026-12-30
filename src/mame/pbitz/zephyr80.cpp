@@ -569,7 +569,8 @@ void zephyr80_state::io_map(address_map &map)
 	peripheral_map(map, io::A15_A8_ALIAS);
 }
 
-// ROM is read-only; absent PMA reads FFh and ignores writes. Neither has shadow RAM.
+// The flash takes writes in mapped mode only: the decoder holds /WR in pass mode.
+// Absent PMA reads FFh and ignores writes. Neither has shadow RAM.
 u8 zephyr80_state::mem_r(offs_t offset)
 {
 	auto const where = m_mapper.translate(u16(offset));
@@ -587,6 +588,8 @@ void zephyr80_state::mem_w(offs_t offset, u8 data)
 	auto const where = m_mapper.translate(u16(offset));
 	if (where.device == zephyr80_dat::region::SRAM)
 		m_ram[where.address - zephyr80_dat::SRAM_BASE] = data;
+	else if (where.device == zephyr80_dat::region::ROM && m_mapper.mapped())
+		m_flash->write(where.address, data);
 }
 
 u8 zephyr80_state::mapper_r()

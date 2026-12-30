@@ -7,19 +7,30 @@
 
 #include "zephyr80_map.h"
 
-// Read-only board flash.  Programming commands and electrical timing are not
-// modelled; media changes take effect immediately, with an explicit CPU reset
-// needed to boot the replacement image.
+// The board's flash chip, an SST39SF040 of 512 KiB.  It starts with the host
+// image, and the machine can erase and program it with the command sequences
+// of the data sheet (byte program, 4 KiB sector erase, chip erase, software
+// ID).  Commands decode A14-A0 only.  A program clears bits, never sets them.
+// While the chip is busy it ignores writes, and reads give the status bits:
+// DQ7 the complement of the data, DQ6 changing at each read.  Code that runs
+// from the flash is then lost, as on the board.  The times are the maxima of
+// the data sheet.
 //
-// The contents are the host image, so a save state records their identity
-// (the loaded length and a SHA-1 of the 512 KiB) instead of a copy, and a
-// state restored with other flash contents is refused with a fatal error.
+// Changes live in memory only: the host image is never written.  They survive
+// a reset of the machine, not the end of the emulator.  Media changes take
+// effect immediately, with an explicit CPU reset needed to boot the
+// replacement image.
+//
+// A save state holds the contents, and the identity of the host image they
+// began with (its length and a SHA-1 of the 512 KiB): a state restored with
+// another -flash image is refused with a fatal error.
 class zephyr80_flash_device : public device_t, public device_image_interface
 {
 public:
 	zephyr80_flash_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
 
-	u8 read(u32 address) const { return m_data[address]; }
+	u8 read(u32 address);
+	void write(u32 address, u8 data);
 
 	virtual bool is_readable() const noexcept override { return true; }
 	virtual bool is_writeable() const noexcept override { return false; }
@@ -37,10 +48,21 @@ protected:
 	virtual void device_post_load() override ATTR_COLD;
 
 private:
-	void identify(std::array<u8, 20> &digest) const;
+	enum : u8 { ERASE_BLOCK_BITS = 12 };
+
+	void identify();
+	bool busy() const { return machine().time() < m_busy_until; }
+	void start(u32 microseconds, u8 dq7);
+	void idle();
 
 	std::array<u8, zephyr80_map::mem::ROM_SIZE> m_data;
 	u32 m_length;                     // bytes the image supplied (0: erased)
+	std::array<u8, 20> m_digest;      // of the contents it supplied
+	u8 m_step;                        // writes of a command sequence seen
+	u8 m_id;                          // reads give the identification
+	u8 m_dq7;                         // status bits while busy
+	u8 m_dq6;
+	attotime m_busy_until;
 	u32 m_saved_length;               // the identity a state carries
 	std::array<u8, 20> m_saved_digest;
 };
