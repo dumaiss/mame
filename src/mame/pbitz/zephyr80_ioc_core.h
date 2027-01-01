@@ -60,6 +60,7 @@ public:
 	static constexpr unsigned BULK_WINDOW_MAX = BULK_MAX + (2 + 2 + 3 + 2) + BULK_SEARCH + 2; // BULK_RX_WINDOW_BYTES
 	static constexpr unsigned RESOLVER_MAX = 239;          // FS2_PATH_MAX
 	static constexpr unsigned VOL_UNITS = 2;
+	static constexpr unsigned FILE_SLOTS = 8;          // IOC_FS2_FILE_SLOTS
 
 	// What the protocol asks of the transport it runs on, including /CTSB,
 	// the HID input doorbell (zephyr80_ioc_hid::doorbell).
@@ -286,7 +287,7 @@ private:
 	storage::object m_share_file;
 
 	// FS2 (fs2.c)
-	std::array<fs2_file, 4> m_files;
+	std::array<fs2_file, FILE_SLOTS> m_files;
 	u32 m_dir_generation;
 	u8 m_dir_cookie;
 	bool m_dir_open;

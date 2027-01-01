@@ -158,7 +158,7 @@ constexpr u8 IOC_STATUS_FS2_NO_MEDIA = 0x4b;
 constexpr u8 IOC_STATUS_FS2_IO = 0x4e;
 
 // PING
-constexpr u8 IOC_FW_LEVEL = 77;
+constexpr u8 IOC_FW_LEVEL = 78;
 constexpr unsigned IOC_OFF_PING_LEVEL = 20;
 constexpr unsigned IOC_OFF_PING_POWER = 21;
 constexpr unsigned IOC_OFF_PING_CALLS_LO = 22;
@@ -247,7 +247,7 @@ constexpr u8 IOC_FS_SELFTEST_LEN = 17;
 constexpr u8 IOC_FS2_VERSION = 1;
 constexpr u8 IOC_FS2_STATUS_VERSION = 1;
 constexpr u16 IOC_FS2_CHUNK_MAX = 512;
-constexpr u8 IOC_FS2_FILE_SLOTS = 4;
+constexpr u8 IOC_FS2_FILE_SLOTS = zephyr80_ioc_core::FILE_SLOTS;
 constexpr u8 IOC_FS2_DIR_SLOTS = 1;
 constexpr u8 IOC_FS2_RESOLVER_COMPONENTS = 16;
 constexpr u8 IOC_FS2_TOKEN_BYTES = 2;
